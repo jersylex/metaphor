@@ -1,0 +1,45 @@
+# Python cache and local environments
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.venv/
+venv/
+env/
+ENV/
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs and experiment outputs
+log/
+f1_log/
+acc_log/
+*.log
+runs/
+outputs/
+checkpoints/
+wandb/
+
+# Model weights and large binary artifacts
+trained_models/
+*.pth
+*.pt
+*.ckpt
+*.safetensors
+
+# Generated analysis artifacts
+image_text_similarity_analysis/
+incongruity_score_analysis/
+VitXLMR_argument2_test_result.json
+*_result.json
+
+# Local datasets and caches
+data/
+dataset/
+datasets/
+blip_caption_cache.json
+caption_cache.json
