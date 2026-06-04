@@ -36,12 +36,10 @@ log_file_name = 'C4MMD'
 
 language_model = '/data/lyx/model/xlm-roberta-base/models--xlm-roberta-base/snapshots/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089'
 vision_model = '/data/lyx/model/vit-base-patch16-224'
-caption_model = '/data/lyx/model/blip-image-captioning-large'
 
 train_data = '/data/lyx/C4MMD-main/data/train_data.json'
 val_data = '/data/lyx/C4MMD-main/data/val_data.json'
 test_data = '/data/lyx/C4MMD-main/data/test_data.json'
-concept_caption_cache = '/data/lyx/C4MMD-main/data/blip_caption_cache.json'
 
 do_train = True
 
@@ -104,17 +102,6 @@ def load_model_state(model, path):
     target.load_state_dict(state_dict)
 
 
-def load_caption_cache(path):
-    if not path or not os.path.exists(path):
-        logger.warning(
-            f"Caption cache not found: {path}. The concept branch will use empty captions. "
-            f"Run build_concept_caption_cache.py first to enable BLIP image captions."
-        )
-        return {}
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
-
-
 class VitBert(nn.Module):
     def __init__(self, vit, bert, num_labels):
         super(VitBert, self).__init__()
@@ -170,19 +157,12 @@ class Collator(object):
 
     def __call__(self, batch):
         max_text_length = max([len(line[0]) for line in batch])
-        max_concept_length = max([len(line[6]) for line in batch])
         input_ids, attention_mask = [], []
-        concept_input_ids, concept_attention_mask = [], []
         for line in batch:
             inputs, attention = line[0], line[1]
-            concept_inputs, concept_attention = line[6], line[7]
 
             input_ids.append(inputs + [self.tokenizer.pad_token_id] * (max_text_length - len(inputs)))
             attention_mask.append(attention + [0] * (max_text_length - len(attention)))
-            concept_input_ids.append(
-                concept_inputs + [self.tokenizer.pad_token_id] * (max_concept_length - len(concept_inputs))
-            )
-            concept_attention_mask.append(concept_attention + [0] * (max_concept_length - len(concept_attention)))
 
         image_file_path = [line[2] for line in batch]
         lables1, text_lables, img_lables = torch.tensor([line[3] for line in batch]), torch.tensor([line[4] for line in batch]), torch.tensor([line[5] for line in batch])
@@ -211,8 +191,6 @@ class Collator(object):
             'attention_mask': torch.tensor(attention_mask),
             'image_frcnn': image_frcnn_list,  # Faster-RCNN鍥惧儚batch
             'image_vit': image_vit_list,      # ViT鍥惧儚batch
-            'concept_input_ids': torch.tensor(concept_input_ids),
-            'concept_attention_mask': torch.tensor(concept_attention_mask),
             'lables1': lables1,
             'text_labels': text_lables,
             'img_labels': img_lables,
@@ -221,12 +199,11 @@ class Collator(object):
 
 
 class VitXLMRDataset(torch.utils.data.Dataset):
-    def __init__(self, path, processor, tokenizer, caption_cache=None, usage="train"):
+    def __init__(self, path, processor, tokenizer, usage="train"):
         self.path = path
         self.datas = load_json(path)
         self.processor = processor
         self.tokenizer = tokenizer
-        self.caption_cache = caption_cache or {}
         self.usage = usage
 
     def __len__(self):
@@ -250,12 +227,6 @@ class VitXLMRDataset(torch.utils.data.Dataset):
         text_inputs = [self.tokenizer.cls_token_id] + text_inputs + [self.tokenizer.sep_token_id]
 
         text_attention = [1] * len(text_inputs)
-        caption = line.get("blip_caption") or line.get("qwen3vl_caption") or self.caption_cache.get(img, "")
-        concept_text = f"Image caption: {caption}" if caption else "Image caption:"
-        concept_inputs = self.convert_str_to_ids(concept_text, max_id_num=96)
-        concept_inputs = [self.tokenizer.cls_token_id] + concept_inputs + [self.tokenizer.sep_token_id]
-        concept_attention = [1] * len(concept_inputs)
-        
         img_path = f'{image_file_path}/{img}'  # 灏嗗浘鍍忚矾寰勪繚瀛樹负img_path
 
         if lable2 == '' or 'complementary' in lable2:
@@ -270,7 +241,7 @@ class VitXLMRDataset(torch.utils.data.Dataset):
         else:
             raise KeyError
 
-        return text_inputs, text_attention, img_path, lable, text_lable, img_lable, concept_inputs, concept_attention
+        return text_inputs, text_attention, img_path, lable, text_lable, img_lable
 
 
 def format_time(elapsed):
@@ -336,10 +307,9 @@ def train():
         num_classes=2,
         text_encoder_kwargs=CROSS_MODAL_INCONGRUITY_CONFIG,
     )
-    caption_cache = load_caption_cache(concept_caption_cache)
-    train_dataset = VitXLMRDataset(train_data, processor, tokenizer, caption_cache=caption_cache, usage="train")
-    val_dataset = VitXLMRDataset(val_data, processor, tokenizer, caption_cache=caption_cache, usage="val")
-    test_dataset = VitXLMRDataset(test_data, processor, tokenizer, caption_cache=caption_cache, usage="test")
+    train_dataset = VitXLMRDataset(train_data, processor, tokenizer, usage="train")
+    val_dataset = VitXLMRDataset(val_data, processor, tokenizer, usage="val")
+    test_dataset = VitXLMRDataset(test_data, processor, tokenizer, usage="test")
 
     logger.info('{:>5,} training samples'.format(len(train_dataset)))
     logger.info('{:>5,} validation samples'.format(len(val_dataset)))
@@ -414,8 +384,6 @@ def train():
                 text_attention = batch['attention_mask']
                 image_frcnn = batch['image_frcnn']
                 image_vit = batch['image_vit']
-                concept_input_ids = batch['concept_input_ids']
-                concept_attention_mask = batch['concept_attention_mask']
                 labels = batch['lables1']
 
                 # text_lables = batch['text_labels'].to(device)
@@ -429,8 +397,6 @@ def train():
                     attention_mask=text_attention,
                     image_frcnn=image_frcnn,
                     image_vit=image_vit,
-                    concept_input_ids=concept_input_ids,
-                    concept_attention_mask=concept_attention_mask,
                 )
                 logits, gate = unpack_model_outputs(model_outputs)
 
@@ -476,8 +442,6 @@ def train():
         'LR': LR,
         'MAX_LEN': MAX_LEN,
         'cross_modal_incongruity_config': CROSS_MODAL_INCONGRUITY_CONFIG,
-        'concept_caption_cache': concept_caption_cache,
-        'caption_model': caption_model,
         'F1_best_val': best_val_f1_score,
         'F1_best_test': best_test_f1_score,
     }
@@ -507,8 +471,6 @@ def evaluation(model, dataloader, epoch, val=True, save=False):
         text_attention = batch['attention_mask']
         image_frcnn = batch['image_frcnn']
         image_vit = batch['image_vit']
-        concept_input_ids = batch['concept_input_ids']
-        concept_attention_mask = batch['concept_attention_mask']
         labels = batch['lables1']
 
 
@@ -519,8 +481,6 @@ def evaluation(model, dataloader, epoch, val=True, save=False):
                 text_attention,
                 image_frcnn,
                 image_vit,
-                concept_input_ids=concept_input_ids,
-                concept_attention_mask=concept_attention_mask,
             )
             logits, gate = unpack_model_outputs(model_outputs)
             predict = torch.argmax(logits.cpu().detach(), dim=-1)

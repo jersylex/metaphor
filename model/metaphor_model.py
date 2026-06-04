@@ -4,7 +4,6 @@ import torch.nn as nn
 from text_encoder import SemanticIncongruityEncoder
 from vision_encoder import VisionEncoder
 from fusion import GatedFusion
-from concept_encoder import ConceptEncoder
 from transformers import ViTModel
 
 
@@ -16,7 +15,6 @@ class MetaphorDetectionModel(nn.Module):
         super(MetaphorDetectionModel, self).__init__()
 
         self.text_encoder = SemanticIncongruityEncoder(**(text_encoder_kwargs or {}))
-        self.concept_encoder = ConceptEncoder(hidden_dim)
 
         vit = ViTModel.from_pretrained(vision_model)
         self.vision_encoder = VisionEncoder(vit, hidden_dim)
@@ -36,11 +34,8 @@ class MetaphorDetectionModel(nn.Module):
         attention_mask,
         image_frcnn,
         image_vit,
-        concept_input_ids=None,
-        concept_attention_mask=None,
     ):
         vision_feature, image_regions, region_mask = self.vision_encoder(image_frcnn, image_vit)
-        concept_feature = self.concept_encoder(concept_input_ids, concept_attention_mask)
 
         text_feature = self.text_encoder(
             input_ids,
@@ -55,7 +50,6 @@ class MetaphorDetectionModel(nn.Module):
             text_feature,
             vision_feature,
             text_incongruity_hint=fusion_hint,
-            concept_feature=concept_feature,
         )
         logits = self.classifier(fused_feature)
 
