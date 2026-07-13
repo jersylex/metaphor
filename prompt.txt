@@ -1,0 +1,69 @@
+在pi coding agent中启用插件接入agentvfs的流程如下：
+
+1. 设置挂载点和sock通信
+
+export AGENTVFS_MOUNT=/tmp/agentvfs-mnt
+
+export AGENTVFS_SOCK=/tmp/pi-agentvfs.sock
+
+2. 给agentvfs传入参数指定项目文件夹和挂载点和通信sock
+
+agentvfs \
+
+  --source ~/workspace/ContextFS/ \
+
+  --mountpoint "$AGENTVFS_MOUNT" \
+
+  --control-sock "$AGENTVFS_SOCK" \
+
+  --telemetry=none
+
+3. 进入mount目录启动pi
+
+cd "$AGENTVFS_MOUNT"
+
+AGENTVFS_SOCK="$AGENTVFS_SOCK" pi
+
+这里有个注意事项，pi必须在mount目录运行他的cwd，在项目源文件夹下运行会跳过FUSE虚拟文件系统，这将会无法执行agentvfs-ctl rollback回退版本
+
+4. 进行实际操作和回退
+
+# Create a checkpoint
+
+agentvfs-ctl --sock "$AGENTVFS_SOCK" checkpoint before-refactor
+
+...agent执行文件修改...
+
+
+
+
+
+# Roll back
+
+agentvfs-ctl --sock "$AGENTVFS_SOCK" rollback before-refactor
+
+
+
+现在我想问你的问题：
+
+1. 在创建一个checkpoint时，计算机底层做了什么，是在mount目录copy了一份源文件的内容吗？
+
+2. 在agent执行文件修改时，agentvfs是如何知道agent修改的内容的？是通过插件吗
+
+3. rollback时，底层原理是如何做的？
+
+总之，请你为我介绍整个系统运作的方式，下面是agentvfs的介绍信息中的一些可能用到的信息：
+
+Feature	Description
+
+⏪ Checkpoint & Rollback	Snapshot the working tree and roll back to any prior checkpoint
+
+🌿 Per‑Agent Branches	N agents over one source tree, routed by cgroup v2; three-way merge or surfaced conflicts
+
+🔗 Content‑Addressed Store	blake3-hashed objects deduplicate across checkpoints and branches — near-zero-cost snapshots
+
+🛰️ Pluggable Telemetry	NDJSON audit via eBPF / fanotify / ptrace / LD_PRELOAD; Wasm or Lua to filter and verdict
+
+🖥️ Cross‑Platform	libfuse3 (Linux), fuse-t (macOS), WinFsp (Windows)
+
+🤖 Agent‑CLI Skills	agentvfs-quickstart mounts a project and installs a Skill for Claude Code / Codex to checkpoint and roll back
